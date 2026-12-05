@@ -147,6 +147,13 @@ table.t .flag{color:var(--bad);font-weight:800}
 .lvs{display:flex;gap:6px;flex:none}
 .lv{min-width:48px;min-height:46px;border-radius:10px;border:2px solid #8793a6;background:#fff;font-weight:800;font-size:14px;color:var(--ink2);padding:0 8px}
 .lv.on{background:#111;border-color:#111;color:#fff}
+.listh{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 10px;margin:14px 2px 8px}
+.listh .sech,.listh h3{margin:0}
+.listh .chip{min-height:48px;flex:none}
+.rm{flex:none;min-width:92px;min-height:48px;border-radius:10px;border:2px solid var(--bad);background:#fff;color:var(--bad);font-weight:800;font-size:15px;padding:0 12px}
+.rm:active{background:var(--bad-bg)}
+.rm[disabled]{opacity:.45}
+.pick.pending{opacity:.6}
 .tr{border:1px solid #333;font-size:15px;color:#000;background:#fff}
 .trb{background:#0d0d0d;color:#ff4a40;font-weight:800;text-align:center;padding:18px 8px 6px}
 .trh,.trr{display:grid;grid-template-columns:86px 1fr;border-top:1px solid #333}
@@ -634,7 +641,7 @@ function loadTrip(id,quiet){
     if(!r.ok){C.trip=null;C.err=r.message;return renderBus();}
     var view=C.trip.view||(r.trip.leg==='Return'||r.trip.leg==='Done'?'Return':'Depart');
     C.trip={id:id,data:r,view:view};
-    if(!sheetOpen())renderTrip(true);
+    if(!sheetOpen())renderTrip(true); else if(peopleOpen())tripRedraw();
   });
 }
 function legKey(){return C.trip.view==='Return'?'ret':'dep';}
@@ -670,6 +677,7 @@ function renderTrip(keep){
     if(leg==='Depart'&&d.trip.leg==='Depart')h+='<button class="btn sec" data-a="tripLeg" data-v="Return" style="margin-bottom:12px">Set up the ride home</button>';
     if(leg==='Return'&&d.trip.leg!=='Done')h+='<button class="btn sec" data-a="tripLeg" data-v="Done" style="margin-bottom:12px">Everyone is home — finish trip</button>';
   }
+  h+='<div class="listh"><span class="sech">On this trip</span><button class="chip" data-a="pplOpen">Add or remove people</button></div>';
   h+='<div class="rows">'+d.riders.map(function(r){
     var s=r[k], cls=s.status==='On'?'s-P':s.status==='Released'?'s-E':'s-A';
     var p=s.status==='On'?'<span class="pill p-P">✓ On '+E(t12(s.time))+(s.code?' · code':s.self?' · scan':'')+'</span>':s.status==='Released'?'<span class="pill p-E">Not riding</span>':'<span class="pill p-A">NOT ON · tap</span>';
@@ -704,7 +712,71 @@ function riderSheet(id){
     '<button class="btn ok" data-a="rider" data-id="'+E(id)+'" data-s="On">✓ On the bus</button>'+
     '<label class="l" for="rnote" style="margin-top:14px">Not riding? Say who they left with</label><input id="rnote" class="field" maxlength="120" placeholder="Parent pickup — Mom" value="'+E(s.note||'')+'" style="font-size:17px;min-height:50px">'+
     '<button class="btn" style="background:#1e4fa3;margin-top:10px" data-a="rider" data-id="'+E(id)+'" data-s="Released">Not riding this bus</button>'+
-    '<div style="margin-top:14px">'+(s.status?'<button class="btn danger" data-a="rider" data-id="'+E(id)+'" data-s="">Take off — NOT on the bus</button>':'')+'<button class="btn ghost" data-a="close">Cancel</button></div>');
+    '<div style="margin-top:14px">'+(s.status?'<button class="btn danger" data-a="rider" data-id="'+E(id)+'" data-s="">Take off — NOT on the bus</button>':'')+'<button class="btn ghost" data-a="close">Cancel</button></div>'+
+    '<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:4px;text-align:center"><button class="link" style="color:#b3261e" data-a="pplDrop" data-id="'+E(id)+'">Not going at all? Remove from this trip</button></div>');
+}
+/* ---------- who is on the trip: add people, or take one person off ---------- */
+function peopleOpen(){return sheetOpen()&&!!$box.querySelector('[data-sheet="people"]');}
+function tripRedraw(){renderTrip(true);if(peopleOpen())peopleSheet();}
+function firstLast(n){var p=String(n||'').split(', ');return p.length===2?p[1]+' '+p[0]:String(n||'');}
+function peopleSheet(){
+  var d=C.trip.data,k=legKey(),y=peopleOpen()?$box.scrollTop:0,one=d.riders.length<2;
+  var h='<div data-sheet="people" style="padding-bottom:56px"><div class="listh" style="margin:0 0 2px"><h3>People on this trip</h3><button class="chip" data-a="close">Done</button></div>'+
+    '<p>'+d.riders.length+' traveling · '+E(d.trip.name)+'</p>'+
+    '<button class="btn sec" data-a="tripEdit">+ Add people</button>'+
+    '<div class="sech">Take someone off</div><div class="rows">'+d.riders.map(function(r){
+      var s=r[k],sub=[{V:'Varsity',JV:'JV',O:'Other'}[r.level]||'',s.status==='On'?'Marked on the bus':s.status==='Released'?'Marked not riding':''].filter(String).join(' · ');
+      return '<div class="pick"><span class="nm">'+E(r.name)+(sub?'<small>'+E(sub)+'</small>':'')+'</span><button class="rm" data-a="pplDrop" data-id="'+E(r.id)+'" aria-label="Remove '+E(r.name)+' from this trip"'+(one?' disabled':'')+'>Remove</button></div>';
+    }).join('')+'</div>'+
+    '<p class="hint">'+(one?'This is the only person on the trip. To call the trip off, close this and tap "Delete this trip".':'Remove takes that person off the bus list and off the roster for the office.'+(d.travel&&d.travel.emailedAt?' The office has the earlier roster, so email it again after a change.':''))+'</p></div>';
+  openSheet(h);$box.scrollTop=y;
+}
+function tripDrop(id){
+  var T=C.trip,d=T&&T.data,r=d&&d.riders.filter(function(x){return x.id===id;})[0];
+  if(!r)return;
+  if(d.riders.length<2)return toast('A trip needs at least one person. To call the trip off, delete it.',null,true);
+  var snap={riders:d.riders,roster:d.trip.roster,levels:d.trip.levels,travel:d.travel,headcount:d.headcount},lvl=d.trip.levels[id]||r.level||'V',lv={};
+  Object.keys(d.trip.levels).forEach(function(x){if(x!==id)lv[x]=d.trip.levels[x];});
+  d.riders=d.riders.filter(function(x){return x.id!==id;});
+  d.trip.roster=d.trip.roster.filter(function(x){return x!==id;});
+  d.trip.levels=lv;
+  if(d.travel){
+    var tv={},c={V:d.travel.counts.V,JV:d.travel.counts.JV,O:d.travel.counts.O};
+    Object.keys(d.travel).forEach(function(x){tv[x]=d.travel[x];});
+    if(c[r.level]>0)c[r.level]--;
+    tv.counts=c;tv.rows=d.travel.rows.filter(function(x){return x.id!==id;});tv.changed=!!d.travel.emailedAt;d.travel=tv;
+  }
+  if(d.trip.leg!=='Done')d.headcount={};          // the list changed: the count has to be confirmed again
+  C.pending++;tripRedraw();
+  api('coachTripRider',C.pin,T.id,id,'').then(function(res){
+    // a Sheet that still has the earlier script does not know this request: save the whole list instead
+    return res&&res.error==='BAD'?api('coachTripSave',C.pin,{id:T.id,name:d.trip.name,date:d.trip.date,roster:d.trip.roster,levels:d.trip.levels,excuse:d.trip.excuse}):res;
+  }).then(function(res){
+    C.pending--;
+    if(!guard(res))return;
+    var here=C.trip&&C.trip.id===T.id&&C.tab==='bus'&&!C.form;
+    if(!res.ok){
+      if(here&&C.trip.data===d){d.riders=snap.riders;d.trip.roster=snap.roster;d.trip.levels=snap.levels;d.travel=snap.travel;d.headcount=snap.headcount;tripRedraw();}
+      return toast('NOT SAVED: '+res.message+' '+firstLast(r.name)+' is still on the trip.',null,true);
+    }
+    toast(firstLast(r.name)+' is off this trip.',function(){tripPut(T.id,id,lvl,r.name);});
+    if(here&&C.pending===0)loadTrip(T.id,true);
+  });
+}
+function tripPut(tid,id,level,name){
+  C.pending++;toast('Putting '+firstLast(name)+' back…');
+  api('coachTripRider',C.pin,tid,id,level).then(function(res){
+    var d=C.trip&&C.trip.id===tid&&C.trip.data;
+    if(!(res&&res.error==='BAD'&&d))return res;
+    var lv={};Object.keys(d.trip.levels).forEach(function(x){lv[x]=d.trip.levels[x];});lv[id]=level;
+    return api('coachTripSave',C.pin,{id:tid,name:d.trip.name,date:d.trip.date,roster:d.trip.roster.indexOf(id)<0?d.trip.roster.concat([id]):d.trip.roster,levels:lv,excuse:d.trip.excuse});
+  }).then(function(res){
+    C.pending--;
+    if(!guard(res))return;
+    if(!res.ok)return toast('NOT SAVED: '+needsScript(res),null,true);
+    toast(firstLast(name)+' is back on the trip.');
+    if(C.trip&&C.trip.id===tid&&C.tab==='bus'&&!C.form&&C.pending===0)loadTrip(tid,true);
+  });
 }
 function people(){return C.people||(C.day?C.day.athletes.map(function(a){return {id:a.id,name:a.name,grade:a.grade,cleared:a.cleared,staff:false};}):null);}
 function loadPeople(){
@@ -732,6 +804,7 @@ function renderTripForm(){
   if(!P){h+='<div class="hero info"><div class="spin"></div><div class="d">Loading roster…</div></div>';}
   else{
     h+='<div class="sech">Who is traveling?</div><div class="note" id="lvn" style="font-weight:700" aria-live="polite">'+lvTxt()+'</div>'+
+       '<p class="hint" style="margin:-4px 2px 12px">Tap V, JV or Other to put someone on the trip. Tap the dark button again to take them off.</p>'+
        '<div class="chips">'+(C.prev&&!f.id?'<button class="chip" data-a="lvPrev">Same as '+E(C.prev.name)+'</button>':'')+'<button class="chip'+(f.only?' on':'')+'" data-a="lvOnly" aria-pressed="'+!!f.only+'">Show picked only</button><button class="chip" data-a="lvClear">Clear all</button></div>'+
        '<input class="field" id="pq" data-i="psearch" placeholder="Search name" value="'+E(f.q||'')+'" autocomplete="off" style="margin-bottom:12px;min-height:50px;font-size:18px"><div id="plist"></div>'+
        (C.people?'<button class="btn sec" data-a="mgrAdd" style="margin-top:12px">Add a manager or student assistant</button>':'');
@@ -752,9 +825,15 @@ function renderPick(){
       (a.staff?b('O','Going','Going'):b('V','V','Varsity')+b('JV','JV','JV')+b('O','Other','Other'))+'</span></div>';
   }
   var ath=list.filter(function(a){return !a.staff;}), st=list.filter(function(a){return a.staff;});
+  // on the trip but not on the active roster (dropped from the team, or an ID that was never a student): shown so they can be removed
+  var known={};people().forEach(function(a){known[a.id]=true;});
+  var lost=Object.keys(f.lv).filter(function(id){return !known[id];}).map(function(id){return {id:id,name:(f.names&&f.names[id])||('ID '+id)};})
+    .filter(function(a){return !q||a.name.toLowerCase().indexOf(q)>=0;});
   el.innerHTML=(ath.length?'<div class="rows">'+ath.map(row).join('')+'</div>':'')+
     (st.length?'<div class="sech">Managers and student assistants</div><div class="rows">'+st.map(row).join('')+'</div>':'')+
-    (!list.length?'<div class="rows"><div class="empty">'+(q?'No one matches "'+E(f.q)+'".':'No one is picked yet.')+'</div></div>':'');
+    (lost.length?'<div class="sech">Not on the active roster</div><div class="rows">'+lost.map(function(a){
+      return '<div class="pick"><span class="nm">'+E(a.name)+'<small>On this trip now</small></span><button class="rm" data-a="lvDrop" data-id="'+E(a.id)+'" aria-label="Remove '+E(a.name)+' from this trip">Remove</button></div>';}).join('')+'</div>':'')+
+    (!list.length&&!lost.length?'<div class="rows"><div class="empty">'+(q?'No one matches "'+E(f.q)+'".':'No one is picked yet.')+'</div></div>':'');
 }
 function keepForm(){
   var f=C.form,g=function(id){return document.getElementById(id);}; if(!f)return;
@@ -787,7 +866,7 @@ function setRange(r){
   if(r==='week'){C.from=weekStart(t);C.to=t;} else if(r==='month'){C.from=monthStart(t);C.to=t;} else if(r==='season'){C.from='2000-01-01';C.to=t;}
   else if(r==='lastweek'){C.from=addDays(weekStart(t),-7);C.to=addDays(weekStart(t),-1);}
   C.rep=null;renderReports();
-  api('coachReport',C.pin,C.from,C.to).then(function(res){ if(!guard(res))return; if(!res.ok){C.err=res.message;}else{C.err='';C.rep=res;} if(C.tab==='reports'&&!C.ath)renderReports(); });
+  api('coachReport',C.pin,C.from,C.to).then(function(res){ if(!guard(res))return; if(!res.ok){C.err=res.message;}else{C.err='';C.rep=res;} if(C.tab==='reports'&&!C.ath&&!C.cyc)renderReports(); });   // not over the Health PIN box: redrawing it would erase what is being typed
 }
 function pcCls(p){return p==null?'':p>=90?'g':p>=75?'y':'r';}
 function strip(marks,max){var m=marks.slice(-max);return '<span class="marks" aria-hidden="true">'+m.split('').map(function(c){return '<i class="m-'+c+'"></i>';}).join('')+'</span>';}
@@ -1107,7 +1186,10 @@ var act={
     var T=C.trip; T.data.headcount[T.view]={n:ds.n,time:nowHM()}; renderTrip(true);
     api('coachTripHeadcount',C.pin,T.id,T.view,ds.n).then(function(r){ if(!guard(r))return; if(!r.ok){delete T.data.headcount[T.view];renderTrip(true);toast('NOT SAVED: '+r.message,null,true);} });
   },
-  tripEdit:function(){closeSheet();var t=C.trip.data.trip,lv={};t.roster.forEach(function(id){lv[id]=(t.levels&&t.levels[id])||'V';});C.form={id:t.id,name:t.name,date:t.date,excuse:t.excuse||('Excused '+mdOf(t.date)+' for classes '),lv:lv,q:'',only:true};renderTripForm();window.scrollTo(0,0);loadPeople();},
+  tripEdit:function(){closeSheet();var t=C.trip.data.trip,lv={},names={};t.roster.forEach(function(id){lv[id]=(t.levels&&t.levels[id])||'V';});C.trip.data.riders.forEach(function(r){names[r.id]=r.name;});C.form={id:t.id,name:t.name,date:t.date,excuse:t.excuse||('Excused '+mdOf(t.date)+' for classes '),lv:lv,names:names,q:'',only:true};renderTripForm();window.scrollTo(0,0);loadPeople();},
+  pplOpen:function(){peopleSheet();},
+  pplDrop:function(ds){if(!peopleOpen())closeSheet();tripDrop(ds.id);},
+  lvDrop:function(ds){delete C.form.lv[ds.id];var n=document.getElementById('lvn');if(n)n.textContent=lvTxt();renderPick();},
   tripDelAsk:function(){openSheet('<h3>Delete this trip?</h3><p>'+E(C.trip.data.trip.name)+' and its bus records will be erased. This cannot be undone.</p><button class="btn danger" data-a="tripDel">Delete trip</button><button class="btn ghost" data-a="close">Keep it</button>');},
   tripDel:function(){var id=C.trip.id;closeSheet();C.trip=null;C.trips=null;renderBus();api('coachTripDelete',C.pin,id).then(function(){loadTrips();});},
   tripCancel:function(){var id=C.form.id;C.form=null;if(id)renderTrip();else renderBus();},

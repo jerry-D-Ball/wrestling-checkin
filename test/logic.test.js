@@ -275,6 +275,53 @@ tv=run(`coachTrip('${P}','${T2}')`); ok(tv.ok&&tv.travel.rows.length===3&&tv.rid
 run(`coachTripSave('${P}',${T3args(['300100','400001'],'Excused 12/1 for classes 5-7',T3)})`);
 at('2026-12-01T21:00:00Z'); r=run("athleteState('400001','m1')"); ok(r.me.trip&&r.me.trip.name==='Quad at Test HS','manager sees the bus on trip day');
 ok(run("athleteBoard('400001','m1',{})").ok,'manager can board by scanning');
+// --- Sheets must not turn what the app writes into numbers; one person can be taken off a trip
+at('2026-12-04T22:38:00Z');   // Fri Dec 4, 3:38 PM
+const J=['300100','300101','300102','300103','300104','300105','300106','300107','300108'];
+const JVargs=(ids,id)=>JSON.stringify({id:id||'',name:'JV Jamboree',date:'2026-12-05',roster:ids,levels:Object.fromEntries(ids.map(i=>[i,'JV'])),excuse:'Excused 12/5 for classes 1-7'});
+const tripCell=(id,h)=>{const d=run("__book.getSheetByName('Trips').data");return d.find(x=>x[0]===id)[d[0].indexOf(h)];};
+const T5=run(`coachTripSave('${P}',${JVargs(J)})`).id;
+ok(tripCell(T5,'Roster')===J.join(','),'a nine-person roster is stored as written, not as one big number: '+tripCell(T5,'Roster'));
+tv=run(`coachTrip('${P}','${T5}')`); ok(tv.riders.length===9&&tv.riders.every(x=>!/^ID /.test(x.name))&&tv.trip.roster.join()===J.join(),'every rider shows by name');
+ok(run("var tr=__book.getSheetByName('Trips'); tr.isText(tr.data.length,1)&&tr.isText(tr.data.length,5)&&tr.isText(tr.data.length,2)"),'the row is written as plain text');
+run(`var tr=__book.getSheetByName('Trips'); tr.data.forEach(function(r){if(r[0]==='${T5}')r[tr.data[0].indexOf('Roster')]='300,100,300,101,300,000,000,000,000,000,000,000,000,000,000,000,000,000';})`);   // what the earlier script left behind
+tv=run(`coachTrip('${P}','${T5}')`); ok(tv.riders.length===9&&tv.riders.every(x=>!/^ID /.test(x.name))&&tv.travel.rows.length===9,'a roster cell that Sheets scrambled still reads right');
+ok(run(`coachTrips('${P}')`).trips.find(x=>x.id===T5).total===9&&run(`coachTravelPeople('${P}','')`).prev.roster.length===9,'so do the trip list and "same as last trip"');
+at('2026-12-05T14:00:00Z'); ok(run("athleteState('300104','z5')").me.trip.name==='JV Jamboree'&&run("athleteState('300112','z6')").me.trip===null,'athletes on the scrambled trip still see the bus');
+ok(run(`coachTripSave('${P}',${JVargs(J,T5)})`).id===T5&&tripCell(T5,'Roster')===J.join(','),'the next save repairs the cell');
+run(`coachTripMark('${P}','${T5}','0','Depart','On','')`);                       // a tap on one of the made-up IDs
+run(`coachTripMark('${P}','${T5}','300101','Depart','On','')`); run(`coachTripMark('${P}','${T5}','300102','Depart','On','')`);
+ok(run(`coachTrips('${P}')`).trips.find(x=>x.id===T5).accounted===2,'the trip list counts only people who are on the trip');
+run(`coachTripHeadcount('${P}','${T5}','Depart',2)`);
+r=run(`coachTripRider('${P}','${T5}','300101','')`); ok(r.ok&&r.total===8,'one person taken off');
+tv=run(`coachTrip('${P}','${T5}')`);
+ok(tv.riders.length===8&&!tv.riders.find(x=>x.id==='300101')&&tv.travel.rows.length===8&&tv.travel.counts.JV===8,'gone from the bus list and the office roster');
+ok(!tv.headcount.Depart&&run(`coachTrips('${P}')`).trips.find(x=>x.id===T5).accounted===1,'the head count has to be confirmed again');
+ok(tripCell(T5,'Roster')===J.filter(x=>x!=='300101').join(',')&&run("__book.getSheetByName('TripLog').data").every(x=>!(x[0]===T5&&x[1]==='300101')),'their bus mark is erased');
+ok(run("athleteState('300101','z7')").me.trip===null,'they no longer see the bus');
+r=run(`coachTripRider('${P}','${T5}','300101','')`); ok(r.ok&&r.total===8,'taking off someone who is already off is harmless');
+r=run(`coachTripRider('${P}','${T5}','300101','V')`); tv=run(`coachTrip('${P}','${T5}')`);
+ok(r.ok&&r.total===9&&tv.riders.find(x=>x.id==='300101').level==='V'&&tv.riders.find(x=>x.id==='300101').dep.status==='','put back, they are not shown as already on the bus');
+ok(run(`coachTripRider('${P}','${T5}','300101','JV')`).total===9&&run(`coachTrip('${P}','${T5}')`).riders.find(x=>x.id==='300101').level==='JV','level changed without a second copy');
+ok(run(`coachTripRider('${P}','${T5}','400001','V')`).ok&&run(`coachTrip('${P}','${T5}')`).trip.levels['400001']==='O','a manager added this way still goes as Other');
+ok(run(`coachTripRider('${P}','${T5}','999999','V')`).ok===false&&run(`coachTripRider('${P}','${T5}','300101','X')`).ok===false&&run(`coachTripRider('${P}','NOPE','300101','')`).ok===false,'unknown student, level or trip is refused');
+ok(run(`coachTripRider('000000','${T5}','300101','')`).error==='PIN','taking someone off needs the PIN');
+run(`coachTripMark('${P}','${T5}','300103','Depart','On','')`);
+run(`coachTripSave('${P}',${JVargs(J.filter(x=>x!=='300103'),T5)})`); run(`coachTripSave('${P}',${JVargs(J,T5)})`);
+ok(run(`coachTrip('${P}','${T5}')`).riders.find(x=>x.id==='300103').dep.status==='','unticking someone in the roster picker erases their bus mark too');
+const T6=run(`coachTripSave('${P}',${JSON.stringify({name:'Solo',date:'2026-12-05',roster:['300110'],levels:{'300110':'V'},excuse:'Excused 12/5 for classes 7'})})`).id;
+r=run(`coachTripRider('${P}','${T6}','300110','')`); ok(r.ok===false&&r.error==='LAST'&&run(`coachTrip('${P}','${T6}')`).riders.length===1,'the last person cannot be taken off: delete the trip instead');
+run(`coachTripMark('${P}','${T6}','300110','Depart','On','')`); run(`coachTripHeadcount('${P}','${T6}','Depart',1)`); run(`coachTripLeg('${P}','${T6}','Done')`);
+run(`coachTripRider('${P}','${T6}','300111','V')`);
+ok(run(`coachTrip('${P}','${T6}')`).headcount.Depart.n==='1','a finished trip keeps its head count on record');
+ok(run(`coachMark('${P}','2026-12-04','300100','Excused','007')`).ok&&run(`coachDay('${P}','2026-12-04')`).athletes.find(a=>a.id==='300100').note==='007','a note that looks like a number is kept as typed');
+ok(run("var at=__book.getSheetByName('Attendance'); at.isText(at.data.length,1)&&at.isText(at.data.length,2)&&at.isText(at.data.length,7)"),'attendance rows are written as plain text');
+run("var w=__book.getSheetByName('Weights'); w.appendRow(['2026-12-01','300100','x','150','']); var wr=w.data.length; setup();");
+ok(run("!w.isText(wr,2)&&w.isText(wr+1,2)&&w.isText(999,3)"),'setup leaves rows that hold data alone and makes the empty rows text');
+ok(run("try{locked_(function(){throw new Error('x')})}catch(e){}; __inLock")===false&&run("append_('Sessions',{SessionID:'S1',Date:'2026-12-04',Name:'t'}); __inLock")===false,'the lock is always let go');
+r=run('checkTextWrites()'); ok(/^PASS\. The app wrote: 300100,300101 \| 007 \| 12\/5 \| 2026-12-05 \| 06:58\nSheets left to itself: 300,100,300,101 \| 7 /.test(r)&&!run("__book.getSheetByName('zz text check')"),'the self-check proves text writes and cleans up: '+r);
+run(`coachTripDelete('${P}','${T5}')`); run(`coachTripDelete('${P}','${T6}')`); run("deleteRow_('Sessions',__book.getSheetByName('Sessions').data.length)");
+at('2026-12-01T21:00:00Z');
 // --- web entry point
 const post=(o)=>JSON.parse(run(`doPost({postData:{contents:${JSON.stringify(JSON.stringify(o))}}})`).__text);
 ok(post({fn:'athleteState',args:['300100','q']}).ok,'doPost routes');
@@ -283,6 +330,7 @@ ok(post({fn:'setup',args:[]}).error==='BAD','setup is not callable from the web'
 ok(post({fn:'constructor',args:[]}).error==='BAD','object internals are not callable');
 ok(post({fn:'coachDay',args:['000000','']}).error==='PIN','doPost enforces the PIN');
 ok(post({fn:'coachSetSchool',args:['000000',33,-112]}).error==='PIN'&&post({fn:'presence_',args:[]}).error==='BAD','new endpoints guarded');
+ok(post({fn:'coachTripRider',args:['000000','x','1','']}).error==='PIN'&&post({fn:'tripRosterChanged_',args:[{},[],[]]}).error==='BAD'&&post({fn:'putRow_',args:[]}).error==='BAD'&&post({fn:'checkTextWrites',args:[]}).error==='BAD','trip rider endpoint is guarded; its helpers and the self-check are not callable');
 ok(post({fn:'travelPdf_',args:[{}]}).error==='BAD'&&post({fn:'setCfg_',args:['TRAVEL_EMAIL_TO','x@y.z']}).error==='BAD'&&post({fn:'coachTravelEmail',args:['000000','x']}).error==='PIN','email helpers are not callable from the web');
 ok(run("doPost({postData:{contents:'not json'}})").__text.includes('SERVER'),'bad body handled');
 ok(run("showLinks()").includes('https://jerry-d-ball.github.io/wrestling-checkin/?p=coach'),'links point at the site');

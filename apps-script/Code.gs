@@ -85,6 +85,7 @@ var CYCLE_DEFAULTS = [
 
 var __now = null;      // tests only
 var __memo = {};
+var __inLock = false;
 
 /* ====================================================================== */
 /*  WEB APP ENTRY                                                         */
@@ -143,7 +144,7 @@ function setup_(girls) {
   Object.keys(tabs).forEach(function (name) {
     var sh = ss.getSheetByName(name);
     if (!sh) sh = ss.insertSheet(name);
-    sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).setNumberFormat('@');   // plain text: no surprise date/number conversion
+    textBelow_(sh);
     if (sh.getLastRow() === 0) sh.appendRow(tabs[name]);
     else addMissingHeaders_(sh, tabs[name]);
     sh.getRange(1, 1, 1, sh.getLastColumn()).setFontWeight('bold');
@@ -168,7 +169,7 @@ function setup_(girls) {
     if (d[0] === 'COACH_PIN') row[1] = pin();
     if (d[0] === 'HEALTH_PIN') { do { row[1] = pin(); } while (row[1] === have.COACH_PIN); }
     have[d[0]] = row[1];
-    cfgSheet.appendRow(row);
+    putRow_(cfgSheet, cfgSheet.getLastRow() + 1, row.map(String));
   });
   __memo = {};
   var msg = '';
@@ -180,6 +181,15 @@ function setup_(girls) {
     (girls ? '\nHealth PIN (opens the cycle log only): ' + cfg_('HEALTH_PIN') : '') + '\n' + installWeeklyTimer_() + (firstTime
     ? '\n\nNext: Deploy > New deployment > Web app > Execute as "Me", Who has access "Anyone". Then copy the web app URL (ends in /exec) and give it to Claude.'
     : '\n\nNext: Deploy > Manage deployments > pencil > Version: New version > Deploy. (Do not make a new deployment.)'));
+}
+
+/**
+ * Makes the empty rows plain text, so an ID or a time typed into the Sheet stays as typed. Rows that already hold data are
+ * left alone: changing the format of a filled cell can change what it shows. The app sets each row to text as it writes it.
+ */
+function textBelow_(sh) {
+  var last = sh.getLastRow(), max = sh.getMaxRows();
+  if (last < max) sh.getRange(last + 1, 1, max - last, sh.getMaxColumns()).setNumberFormat('@');
 }
 
 /** Shows a message in the Sheet when run from its menu, and in the log when run from the script editor. */
@@ -693,9 +703,10 @@ function coachTrips(pin) {
   return coach_(pin, function () {
     var logs = read_('TripLog').rows;
     var list = read_('Trips').rows.map(function (t) {
-      var ids = tripRoster_(t);
+      var ids = tripRoster_(t), on = {};
+      ids.forEach(function (id) { on[id] = true; });
       var leg = t.Leg === 'Return' ? 'Return' : 'Depart';
-      var n = logs.filter(function (l) { return l.TripID === t.TripID && l.Leg === leg && (l.Status === 'On' || l.Status === 'Released'); }).length;
+      var n = logs.filter(function (l) { return l.TripID === t.TripID && l.Leg === leg && (l.Status === 'On' || l.Status === 'Released') && on[l.StudentID]; }).length;
       return { id: t.TripID, date: t.Date, name: t.Name, leg: t.Leg, total: ids.length, accounted: n,
                emailed: !t.EmailedAt ? '' : (t.EmailedKey === travelKey_(t) ? 'yes' : 'changed') };
     }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
@@ -718,7 +729,12 @@ function coachTripSave(pin, t) {
     return locked_(function () {
       ensureCols_('Trips');
       var ex = t.id && find_('Trips', function (r) { return r.TripID === t.id; });
-      if (ex) { update_('Trips', ex._row, { Name: name, Date: date, Roster: roster.join(','), Levels: levels, Excuse: excuse }); return { ok: true, id: ex.TripID }; }
+      if (ex) {
+        var was = tripRoster_(ex);
+        update_('Trips', ex._row, { Name: name, Date: date, Roster: roster.join(','), Levels: levels, Excuse: excuse });
+        tripRosterChanged_(ex, was, roster);
+        return { ok: true, id: ex.TripID };
+      }
       var id = 'T' + stamp_().replace(/\D/g, '').slice(2, 14);
       append_('Trips', { TripID: id, Date: date, Name: name, Leg: 'Depart', Roster: roster.join(','), Created: stamp_(), Levels: levels, Excuse: excuse });
       return { ok: true, id: id };
@@ -748,6 +764,52 @@ function coachTrip(pin, tripId) {
                                depSet: !!tripAnchor_(t, 'Depart'), depOwn: isFinite(num_(t.DepLat)), retSet: !!tripAnchor_(t, 'Return') },
              riders: riders, headcount: hc, presence: presenceMode_(), code: roomCode_(today_()) };
   });
+}
+
+/**
+ * One person at a time: level 'V' | 'JV' | 'O' puts them on the trip (or changes their level), '' takes them off.
+ * Two coaches changing the same trip do not undo each other, the way saving the whole list from an older screen could.
+ */
+function coachTripRider(pin, tripId, studentId, level) {
+  return coach_(pin, function () {
+    var id = String(studentId == null ? '' : studentId).replace(/\D/g, '');
+    level = String(level || '');
+    if (!id || !/^(V|JV|O|)$/.test(level)) return { ok: false, message: 'Bad request.' };
+    return locked_(function () {
+      ensureCols_('Trips');
+      var t = find_('Trips', function (r) { return r.TripID === tripId; });
+      if (!t) return { ok: false, message: 'Trip not found.' };
+      var was = tripRoster_(t), ids = was.slice(), lv = tripLevels_(t), at = ids.indexOf(id);
+      if (!level) {
+        if (at < 0) return { ok: true, total: ids.length };       // already off: a second tap, or the other coach got there first
+        if (ids.length === 1) return { ok: false, error: 'LAST', message: 'A trip needs at least one person. To call the trip off, delete it.' };
+        ids.splice(at, 1);
+      } else {
+        var a = athlete_(id, true);
+        if (!a) return { ok: false, message: 'That student ID is not on the roster.' };
+        if (at < 0) ids.push(id);
+        lv[id] = a.staff ? 'O' : level;
+      }
+      update_('Trips', t._row, { Roster: ids.join(','), Levels: ids.map(function (x) { return x + ':' + (/^(V|JV|O)$/.test(lv[x]) ? lv[x] : 'V'); }).join(',') });
+      tripRosterChanged_(t, was, ids);
+      return { ok: true, total: ids.length };
+    });
+  });
+}
+
+/**
+ * After the list of people changes: anyone taken off loses their bus marks (put back later, they must not show as already
+ * on the bus), and a confirmed head count no longer stands. A finished trip keeps its head counts as the record.
+ */
+function tripRosterChanged_(t, was, now) {
+  var keep = {}, gone = {};
+  now.forEach(function (id) { keep[id] = true; });
+  was.forEach(function (id) { if (!keep[id]) gone[id] = true; });
+  if (was.length === now.length && !Object.keys(gone).length) return;
+  var live = t.Leg !== 'Done';
+  read_('TripLog').rows.filter(function (l) { return l.TripID === t.TripID && (gone[l.StudentID] || (live && l.Status === 'HeadCount')); })
+    .map(function (l) { return l._row; }).sort(function (a, b) { return b - a; })       // bottom row first, so the rows above keep their numbers
+    .forEach(function (r) { deleteRow_('TripLog', r); });
 }
 
 /** status: On | Released | '' (clear) */
@@ -952,7 +1014,17 @@ function clearHeadcount_(tripId, leg) {
   if (h) deleteRow_('TripLog', h._row);
 }
 
-function tripRoster_(t) { return String(t.Roster || '').split(',').map(function (s) { return s.trim(); }).filter(String); }
+/**
+ * Who is on the trip, in the order they were picked. The Levels cell ("300100:JV,300101:V") is the record: it cannot be
+ * mistaken for a number. The Roster cell is the same list kept readable for people, and the fallback for a trip saved before levels existed.
+ */
+function tripRoster_(t) {
+  var ids = [], seen = {};
+  var add = function (x) { x = String(x).trim(); if (/^\d+$/.test(x) && !seen[x]) { seen[x] = true; ids.push(x); } };
+  String(t.Levels || '').split(',').forEach(function (x) { if (x.indexOf(':') > 0) add(x.split(':')[0]); });
+  if (!ids.length) String(t.Roster || '').split(',').forEach(add);
+  return ids;
+}
 
 /** Today's trip that is boarding and has this athlete on it. */
 function tripForAthlete_(id) {
@@ -1482,10 +1554,15 @@ function safe_(fn) {
   catch (err) { return { ok: false, error: 'SERVER', message: 'Something went wrong saving. Try again. (' + (err && err.message) + ')' }; }
 }
 
-function locked_(fn) {
+function locked_(fn) { return underLock_(function () { __memo = {}; return fn(); }); }
+
+/** One writer at a time. A step that already holds the lock just runs. */
+function underLock_(fn) {
+  if (__inLock) return fn();
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
-  try { __memo = {}; return fn(); } finally { lock.releaseLock(); }
+  __inLock = true;
+  try { return fn(); } finally { __inLock = false; lock.releaseLock(); }
 }
 
 /* ====================================================================== */
@@ -1498,7 +1575,7 @@ function sheet_(name) {
   var sh = ss_().getSheetByName(name), cols = TABS[name] || CYCLE_TABS[name];
   if (!sh && cols) {
     sh = ss_().insertSheet(name);
-    sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).setNumberFormat('@');
+    textBelow_(sh);
     sh.appendRow(cols);
     sh.setFrozenRows(1);
     if (CYCLE_TABS[name]) { try { sh.hideSheet(); } catch (err) { /* stays visible */ } }
@@ -1529,17 +1606,44 @@ function read_(name) {
 function find_(name, test) { var r = read_(name).rows; for (var i = 0; i < r.length; i++) if (test(r[i])) return r[i]; return null; }
 
 function append_(name, obj) {
-  var head = read_(name).head;
-  sheet_(name).appendRow(head.map(function (h) { return obj[h] == null ? '' : String(obj[h]); }));
+  var head = read_(name).head, sh = sheet_(name);
+  var vals = head.map(function (h) { return obj[h] == null ? '' : String(obj[h]); });
+  underLock_(function () { putRow_(sh, sh.getLastRow() + 1, vals); });
   delete __memo['t:' + name]; delete __memo.roster;
 }
 
 function update_(name, row, obj) {
   var head = read_(name).head, sh = sheet_(name);
   var cur = sh.getRange(row, 1, 1, head.length).getDisplayValues()[0];
-  var next = head.map(function (h, i) { return obj[h] == null ? cur[i] : String(obj[h]); });
-  sh.getRange(row, 1, 1, head.length).setValues([next]);
+  putRow_(sh, row, head.map(function (h, i) { return obj[h] == null ? cur[i] : String(obj[h]); }));
   delete __memo['t:' + name]; delete __memo.roster;
+}
+
+/**
+ * Writes one row as plain text, whatever the cells were before. Left to itself Sheets reads what is written the way it
+ * reads typing: "300100,300101" becomes the number 300,100,300,101 and "12/5" becomes a date.
+ */
+function putRow_(sh, row, vals) {
+  var put = function () { sh.getRange(row, 1, 1, vals.length).setNumberFormat('@').setValues([vals]); };
+  try { put(); } catch (err) { sh.insertRowsAfter(sh.getMaxRows(), 200); put(); }      // the tab was full: add rows, then write
+}
+
+/**
+ * Run this from the script editor to see, on the real Sheet, that the app's rows stay plain text. It uses a scratch tab
+ * and leaves nothing behind. The second line of the result shows what Sheets does to the same values when left to itself.
+ */
+function checkTextWrites() {
+  var ss = ss_(), name = 'zz text check', old = ss.getSheetByName(name);
+  if (old) ss.deleteSheet(old);
+  var sh = ss.insertSheet(name), want = ['300100,300101', '007', '12/5', '2026-12-05', '06:58'];
+  try {
+    putRow_(sh, 1, want);
+    var got = sh.getRange(1, 1, 1, want.length).getDisplayValues()[0];
+    textBelow_(sh);
+    sh.appendRow(want);
+    var alone = sh.getRange(2, 1, 1, want.length).getDisplayValues()[0];
+    return say_((got.join('|') === want.join('|') ? 'PASS' : 'FAIL') + '. The app wrote: ' + got.join(' | ') + '\nSheets left to itself: ' + alone.join(' | '));
+  } finally { ss.deleteSheet(sh); }
 }
 
 function deleteRow_(name, row) { sheet_(name).deleteRow(row); delete __memo['t:' + name]; delete __memo.roster; }
@@ -1596,7 +1700,7 @@ var API_ = {
   coachSessionStart: coachSessionStart, coachSessionClose: coachSessionClose, coachSessionDelete: coachSessionDelete, coachSession: coachSession, coachSessionMark: coachSessionMark,
   coachReport: coachReport, coachAthlete: coachAthlete, coachExport: coachExport,
   coachTravelPeople: coachTravelPeople, coachTravelPdf: coachTravelPdf, coachTravelEmail: coachTravelEmail,
-  coachTrips: coachTrips, coachTripSave: coachTripSave, coachTrip: coachTrip, coachTripMark: coachTripMark,
+  coachTrips: coachTrips, coachTripSave: coachTripSave, coachTrip: coachTrip, coachTripMark: coachTripMark, coachTripRider: coachTripRider,
   coachTripLeg: coachTripLeg, coachTripHeadcount: coachTripHeadcount, coachTripDelete: coachTripDelete,
   athleteCycle: athleteCycle, coachCycle: coachCycle, coachCycleConsent: coachCycleConsent, coachCycleMark: coachCycleMark, coachCycleErase: coachCycleErase,
   signupFreshman: signupFreshman

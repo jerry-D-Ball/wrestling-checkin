@@ -44,6 +44,7 @@ Weight room time, Saturday recovery and other non-mandatory work are tracked as 
 
 The Travel tab holds one trip per meet. A trip is both the travel roster for the attendance office and the list for the bus check, so the two cannot drift apart.
 
+- **Taking someone off:** on the trip screen tap **Add or remove people**, then **Remove** next to the name; the toast offers UNDO. A rider's own sheet has the same link. Removing someone erases their bus marks for that trip and voids a confirmed head count, so the count is taken again. In the roster picker, tapping a lit level button also takes that person off, and anyone on the trip who is no longer on the active roster is listed there with a Remove button.
 - **Picking the roster:** each traveler is tagged Varsity, JV or Other. Managers and student assistants are added from the trip form; they are stored in the `Athletes` tab with `Role` = `Manager`, travel as Other, and are left off the daily attendance list and the reports.
 - **The roster PDF:** title (`TRAVEL_TITLE`), the excused line typed on the trip (for example "Excused 12/1 for classes 5-7"), then ID and Name, sorted by last name.
 - **The email:** "Email this roster to the office" sends the PDF to `TRAVEL_EMAIL_TO` from the Google account that owns the Sheet. The address lives only in the Sheet's Config tab, not in this repository. The trip records when it was sent and flags the roster if it changes afterwards.
@@ -111,6 +112,12 @@ Set under More > "Where athletes can check in" on the coach screens.
 ## Changing the data script later
 
 Paste the new `Code.gs`, run `setup`, then Deploy > Manage deployments > pencil > Version: New version > Deploy. The URL stays the same. Do this in each team's Sheet.
+
+## How rows are stored
+
+Every row the script writes is set to plain text first. Left to itself, Google Sheets reads a written value the way it reads typing: a short comma list of student IDs such as `300100,300101` becomes the single number 300,100,300,101, and `12/5` becomes a date. For the same reason the people on a trip are read from the `Levels` cell (`300100:JV,300101:V`), which cannot be mistaken for a number; the `Roster` cell is the same list kept readable. Change trips in the app, not by typing in those two cells.
+
+`setup` formats only the empty rows as text and leaves rows that hold data alone. To see the text handling work on the real Sheet, run `checkTextWrites` from the script editor: it uses a scratch tab, removes it, and reports PASS or FAIL in the execution log.
 
 ## Tests
 

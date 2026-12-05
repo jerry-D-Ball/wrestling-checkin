@@ -1,20 +1,39 @@
 // Minimal stand-in for the Google Apps Script services used by Code.gs (tests + browser harness only).
 (function (g) {
-  function Sheet(name) { this.name = name; this.data = []; }
+  // Cells behave like the live Sheet: only a cell formatted as plain text ('@') keeps a string exactly as written.
+  // Anywhere else Sheets reads it like typing, so a comma list of numbers turns into one number (shown with thousands
+  // separators and 15 digits of precision) and leading zeros drop. appendRow never keeps the text format.
+  function auto(v) {
+    v = String(v);
+    if (/^\d+(,\d+)+$/.test(v)) { var d = v.replace(/,/g, '').replace(/^0+(?=\d)/, ''); if (d.length > 15) d = d.slice(0, 15) + new Array(d.length - 14).join('0'); return d.replace(/\B(?=(\d{3})+$)/g, ','); }
+    if (/^0\d+$/.test(v)) return v.replace(/^0+(?=\d)/, '');
+    return v;
+  }
+  function Sheet(name) { this.name = name; this.data = []; this.txt = []; this.restText = false; }
   Sheet.prototype = {
-    getMaxRows: function () { return 1000; }, getMaxColumns: function () { return 26; },
+    getMaxRows: function () { return Math.max(1000, this.data.length); }, getMaxColumns: function () { return 26; },
+    insertRowsAfter: function () {},
     getLastRow: function () { return this.data.length; },
     getLastColumn: function () { return this.data.reduce(function (m, r) { return Math.max(m, r.length); }, 0); },
-    appendRow: function (a) { this.data.push(a.map(String)); },
-    deleteRow: function (n) { this.data.splice(n - 1, 1); },
-    setFrozenRows: function () {}, clearContents: function () { this.data = []; }, hideSheet: function () { this.hidden = true; },
+    isText: function (r, c) { var row = this.txt[r - 1]; return row ? !!row[c - 1] : (r > this.data.length && this.restText); },
+    setText: function (r, c, on) { while (this.txt.length < r) { var fill = []; if (this.txt.length >= this.data.length && this.restText) for (var k = 0; k < 26; k++) fill.push(true); this.txt.push(fill); } this.txt[r - 1][c - 1] = on; },
+    appendRow: function (a) { var r = this.data.length + 1, s = this; this.data.push(a.map(function (v, i) { v = String(v); if (v !== '') s.setText(r, i + 1, false); return auto(v); })); },
+    deleteRow: function (n) { this.data.splice(n - 1, 1); this.txt.splice(n - 1, 1); },
+    setFrozenRows: function () {}, clearContents: function () { this.data = []; this.txt = []; }, hideSheet: function () { this.hidden = true; },
     getDataRange: function () { var s = this; return { getDisplayValues: function () { var w = Math.max(1, s.getLastColumn()); if (!s.data.length) return [['']]; return s.data.map(function (r) { var o = r.slice(); while (o.length < w) o.push(''); return o; }); } }; },
     getRange: function (r, c, nr, nc) {
       var s = this; nr = nr || 1; nc = nc || 1;
       return {
-        setNumberFormat: function () { return this; }, setFontWeight: function () { return this; },
+        setNumberFormat: function (f) {
+          var on = f === '@', last = Math.min(r + nr - 1, Math.max(s.data.length, s.txt.length));
+          for (var i = r; i <= last; i++) for (var j = c; j < c + nc; j++) s.setText(i, j, on);
+          if (r + nr - 1 >= 1000) s.restText = on;          // reaches the bottom of the sheet: the empty rows take the format too
+          else for (var i2 = Math.max(r, last + 1); i2 < r + nr; i2++) for (var j2 = c; j2 < c + nc; j2++) s.setText(i2, j2, on);
+          return this;
+        },
+        setFontWeight: function () { return this; },
         getDisplayValues: function () { var out = []; for (var i = 0; i < nr; i++) { var row = []; for (var j = 0; j < nc; j++) row.push(((s.data[r - 1 + i] || [])[c - 1 + j]) || ''); out.push(row); } return out; },
-        setValues: function (v) { for (var i = 0; i < nr; i++) { while (s.data.length < r + i) s.data.push([]); for (var j = 0; j < nc; j++) { var row = s.data[r - 1 + i]; while (row.length < c + j) row.push(''); row[c - 1 + j] = String(v[i][j]); } } return this; }
+        setValues: function (v) { for (var i = 0; i < nr; i++) { while (s.data.length < r + i) s.data.push([]); for (var j = 0; j < nc; j++) { var row = s.data[r - 1 + i]; while (row.length < c + j) row.push(''); row[c - 1 + j] = s.isText(r + i, c + j) ? String(v[i][j]) : auto(v[i][j]); } } return this; }
       };
     }
   };
@@ -22,6 +41,7 @@
   Book.prototype = {
     getSheetByName: function (n) { return this.sheets[n] || null; },
     insertSheet: function (n) { return (this.sheets[n] = new Sheet(n)); },
+    deleteSheet: function (sh) { delete this.sheets[sh.name]; },
     getSheets: function () { var s = this.sheets; return Object.keys(s).map(function (k) { return s[k]; }); },
     getUrl: function () { return 'https://docs.google.com/spreadsheets/d/TEST/edit'; }
   };

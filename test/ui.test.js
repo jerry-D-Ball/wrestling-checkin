@@ -15,7 +15,7 @@ const {chromium}=require('playwright');const path=require('path');const assert=r
     window.__fail=false; window.WP_TEAM='West Point Wrestling'; window.WP_API='https://mock.invalid/exec';
     window.__realFetch=window.fetch.bind(window);
     window.fetch=function(u,o){return new Promise(function(res,rej){setTimeout(function(){if(window.__fail)return rej(new TypeError('net'));var out=doPost({postData:{contents:o.body}});persist();var j=JSON.parse(out.__text);
-      if(q.get('old')){var rq=JSON.parse(o.body);if(/^coach(Session|Travel)/.test(rq.fn))j={ok:false,error:'BAD',message:'Unknown request. The app may need to be reloaded.'};
+      if(q.get('old')){var rq=JSON.parse(o.body);if(/^coach(Session|Travel|TripRider)/.test(rq.fn))j={ok:false,error:'BAD',message:'Unknown request. The app may need to be reloaded.'};
         if(j.me){['canCheckIn','checkedIn','session','extras','staff'].forEach(function(k){delete j.me[k];});}delete j.sessions;delete j.travel;}
       res({ok:true,json:function(){return Promise.resolve(j);}});},120);});};</script>`;
     const out=html.replace('<script src="config.js"></script>',()=>shim).replace('src="qrcode.js"','src="../qrcode.js"');
@@ -102,6 +102,36 @@ const {chromium}=require('playwright');const path=require('path');const assert=r
   await p.click('[data-a=tripEdit]');await p.waitForSelector('.pick');await p.click('[data-a=lvOnly]');await p.waitForSelector('.lv[data-id="300103"]');await p.click('.lv[data-id="300103"][data-v="JV"]');
   await p.click('[data-a=tripSave]');await p.waitForFunction(()=>document.querySelector('.count')&&document.querySelector('.count').innerText.includes('5 MISSING'));
   ok((await txt()).includes('Emailed to the office')&&!(await txt()).includes('Changed since'),'putting the roster back clears the flag');
+  // ---- taking one person off the trip: a labelled way in, one tap, and UNDO
+  const onTrip=()=>p.evaluate(()=>{var d=__book.getSheetByName('Trips').data,r=d[d.length-1];return r[d[0].indexOf('Levels')].split(',').map(x=>x.split(':')[0]).sort().join();});
+  ok((await p.innerText('[data-a=pplOpen]'))==='Add or remove people','the trip screen says where to add or remove people');
+  await p.click('[data-a=pplOpen]');await p.waitForSelector('#sheet.open [data-sheet=people]');await shot('10c-people');
+  ok((await p.locator('#sheet .rm').count())===5&&(await p.innerText('#sheet')).includes('5 traveling')&&(await p.innerText('#sheet')).includes('email it again after a change'),'everyone on the trip is listed with a Remove button');
+  const tiny=await p.evaluate(()=>[].slice.call(document.querySelectorAll('#sheet button,[data-a=pplOpen]')).map(e=>e.getBoundingClientRect()).filter(b=>b.height<48||b.width<48).length);
+  ok(tiny===0,'people sheet buttons are at least 48 px: '+tiny);
+  await p.click('#sheet .rm[data-id="300103"]');await p.waitForFunction(()=>document.querySelectorAll('#sheet .rm').length===4);
+  await p.waitForFunction(()=>document.getElementById('toast').innerText.includes('Jonah Diaz is off this trip.'));ok((await p.innerText('#toast')).includes('UNDO'),'removing says who and offers UNDO');
+  ok(await p.isVisible('#sheet.open [data-sheet=people]')&&(await p.innerText('#sheet')).includes('4 traveling'),'the sheet stays open for the next person');
+  ok((await p.locator('#app .row[data-id="300103"]').count())===0&&(await p.innerText('.count')).includes('4 MISSING')&&(await txt()).includes('Changed since it was emailed'),'the bus list and the roster bar follow at once');
+  ok((await onTrip())==='300100,300102,300110,400001','the Sheet has the shorter list: '+(await onTrip()));
+  await p.click('#toast [data-a=undo]');await p.waitForFunction(()=>document.getElementById('toast').innerText.includes('Jonah Diaz is back on the trip.'));
+  await p.waitForFunction(()=>document.querySelectorAll('#sheet .rm').length===5);
+  ok((await onTrip())==='300100,300102,300103,300110,400001'&&!(await txt()).includes('Changed since'),'UNDO puts them back');
+  await p.click('#sheet [data-a=close]');await p.waitForFunction(()=>!document.querySelector('#sheet.open'));
+  await p.click('.row[data-id="300110"]');await p.waitForSelector('.row.s-P[data-id="300110"]');await p.waitForTimeout(500);
+  await p.click('.row[data-id="300110"]');await p.waitForSelector('#sheet.open [data-a=pplDrop]');await shot('10d-rider-sheet');
+  await p.click('#sheet [data-a=pplDrop]');await p.waitForFunction(()=>!document.querySelector('#sheet.open')&&!document.querySelector('#app .row[data-id="300110"]'));
+  await p.waitForFunction(()=>document.getElementById('toast').innerText.includes('Kai Keller is off this trip.'));ok((await onTrip())==='300100,300102,300103,400001','a rider can also be removed from their own sheet');
+  await p.click('#toast [data-a=undo]');await p.waitForSelector('#app .row.s-A[data-id="300110"]');ok((await onTrip()).includes('300110'),'put back, they show as not on the bus');
+  await p.waitForFunction(()=>document.getElementById('toast').innerText.includes('is back on the trip'));
+  // someone dropped from the team is still on the trip: the picker must show them, by name, with a way off
+  await p.evaluate(()=>{var a=__book.getSheetByName('Athletes');a.data.forEach(function(r){if(r[0]==='300103')r[a.data[0].indexOf('Active')]='N';});});
+  await p.click('[data-a=tripEdit]');await p.waitForSelector('[data-a=lvDrop][data-id="300103"]');await p.evaluate(()=>window.scrollTo(0,400));await shot('10e-picker-inactive');
+  ok((await p.innerText('#plist')).includes('NOT ON THE ACTIVE ROSTER')&&(await p.innerText('#plist')).includes('Diaz, Jonah')&&(await p.innerText('#lvn')).startsWith('5 traveling'),'picker lists a rider who is no longer on the active roster');
+  ok((await txt()).includes('Tap the dark button again to take them off'),'the picker says how to take someone off');
+  await p.click('[data-a=lvDrop][data-id="300103"]');ok((await p.innerText('#lvn')).startsWith('4 traveling')&&(await p.locator('[data-a=lvDrop]').count())===0,'and removes them');
+  await p.click('[data-a=tripCancel]');await p.waitForSelector('.count');
+  await p.evaluate(()=>{var a=__book.getSheetByName('Athletes');a.data.forEach(function(r){if(r[0]==='300103')r[a.data[0].indexOf('Active')]='Y';});});
   // ---- bus check
   for(const id of ['300100','300102','300103','400001'])await p.click('.row[data-id="'+id+'"]');
   await p.waitForFunction(()=>document.querySelector('.count').innerText.includes('1 MISSING: Keller'));ok(true,'names the missing athlete');await shot('11-bus-one-missing');
@@ -200,6 +230,13 @@ const {chromium}=require('playwright');const path=require('path');const assert=r
   ok((await p.innerText('.hero.ok')).includes('CHECKED IN')&&await p.isVisible('#wpre')&&!(await p.isVisible('[data-a=extraGo]')),'check-in and weights still work with the older Sheet script');
   await p.evaluate(()=>localStorage.setItem('wp_pin','123456'));await p.goto(U+'?p=coach&old=1&now=2026-11-05T22:50:00Z');await p.waitForSelector('.row');
   ok(!(await p.isVisible('[data-a=sessNew]'))&&!(await p.isVisible('[data-a=sessOpen]'))&&(await p.innerText('.t-here b'))!=='0','coach screen with the older script: no session buttons, attendance intact');
+  await p.click('.nav [data-t=bus]');await p.waitForSelector('[data-a=tripOpen]');await p.click('[data-a=tripOpen]');await p.waitForSelector('[data-a=pplOpen]');
+  const levelsNow=()=>p.evaluate(()=>{var d=__book.getSheetByName('Trips').data,r=d[1];return r[d[0].indexOf('Levels')];});
+  await p.click('[data-a=pplOpen]');await p.waitForSelector('#sheet .rm[data-id="300103"]');await p.click('#sheet .rm[data-id="300103"]');
+  await p.waitForFunction(()=>document.getElementById('toast').innerText.includes('Jonah Diaz is off this trip.'));
+  ok(!(await levelsNow()).includes('300103')&&(await levelsNow()).includes('300100:V'),'Remove works against the older Sheet script too: '+(await levelsNow()));
+  await p.click('#toast [data-a=undo]');await p.waitForFunction(()=>document.getElementById('toast').innerText.includes('is back on the trip'));
+  ok((await levelsNow()).includes('300103:JV'),'and so does UNDO');
   ok(errs.length===0,'console errors: '+errs.join(' | '));
   console.log('UI',n,'CHECKS PASSED');await b.close();
 })().catch(e=>{console.error('FAIL after check',global.__n,e.message.split('\n').slice(0,6).join('\n'));process.exit(1);});
