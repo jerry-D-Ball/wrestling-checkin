@@ -1629,21 +1629,26 @@ function putRow_(sh, row, vals) {
 }
 
 /**
- * Run this from the script editor to see, on the real Sheet, that the app's rows stay plain text. It uses a scratch tab
- * and leaves nothing behind. The second line of the result shows what Sheets does to the same values when left to itself.
+ * Run this from the script editor to see, on the real Sheet, that rows stay plain text. It saves and changes a row in a
+ * scratch tab the same way check-ins and trips are saved, then removes the tab. The second line of the result shows what
+ * Sheets does to the same values when left to itself.
  */
 function checkTextWrites() {
   var ss = ss_(), name = 'zz text check', old = ss.getSheetByName(name);
   if (old) ss.deleteSheet(old);
-  var sh = ss.insertSheet(name), want = ['300100,300101', '007', '12/5', '2026-12-05', '06:58'];
+  var sh = ss.insertSheet(name), head = ['A', 'B', 'C', 'D', 'E'], want = ['300100,300101', '007', '12/5', '2026-12-05', '06:58'], rec = {};
+  head.forEach(function (h, i) { rec[h] = want[i]; });
   try {
-    putRow_(sh, 1, want);
-    var got = sh.getRange(1, 1, 1, want.length).getDisplayValues()[0];
+    __memo = {};
+    sh.appendRow(head);
+    append_(name, rec);
+    update_(name, 2, { C: want[2] });
+    var got = sh.getRange(2, 1, 1, want.length).getDisplayValues()[0];
     textBelow_(sh);
     sh.appendRow(want);
-    var alone = sh.getRange(2, 1, 1, want.length).getDisplayValues()[0];
+    var alone = sh.getRange(3, 1, 1, want.length).getDisplayValues()[0];
     return say_((got.join('|') === want.join('|') ? 'PASS' : 'FAIL') + '. The app wrote: ' + got.join(' | ') + '\nSheets left to itself: ' + alone.join(' | '));
-  } finally { ss.deleteSheet(sh); }
+  } finally { ss.deleteSheet(sh); __memo = {}; }
 }
 
 function deleteRow_(name, row) { sheet_(name).deleteRow(row); delete __memo['t:' + name]; delete __memo.roster; }
